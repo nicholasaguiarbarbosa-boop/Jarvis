@@ -1,0 +1,309 @@
+name: Gerar Jarvis
+on:
+  push:
+  workflow_dispatch:
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Criar o projeto
+        run: |
+          mkdir -p app/src/main/java/com/meu/jarvis
+          cat > settings.gradle <<'EOF'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          include ':app'
+          EOF
+          cat > app/build.gradle <<'EOF'
+          plugins { id 'com.android.application' version '8.7.3' }
+          android {
+            namespace 'com.meu.jarvis'
+            compileSdk 35
+            defaultConfig {
+              applicationId 'com.meu.jarvis'
+              minSdk 26
+              targetSdk 34
+              versionCode 1
+              versionName '1.0'
+            }
+          }
+          EOF
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+            <uses-permission android:name="android.permission.INTERNET"/>
+            <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES"/>
+            <queries>
+              <intent>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+              </intent>
+              <intent><action android:name="android.speech.action.RECOGNIZE_SPEECH"/></intent>
+              <intent><action android:name="android.intent.action.TTS_SERVICE"/></intent>
+            </queries>
+            <application android:label="Jarvis" android:theme="@android:style/Theme.Material.NoActionBar">
+              <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTask">
+                <intent-filter>
+                  <action android:name="android.intent.action.MAIN"/>
+                  <category android:name="android.intent.category.LAUNCHER"/>
+                </intent-filter>
+                <intent-filter>
+                  <action android:name="android.intent.action.ASSIST"/>
+                  <category android:name="android.intent.category.DEFAULT"/>
+                </intent-filter>
+              </activity>
+            </application>
+          </manifest>
+          EOF
+          cat > app/src/main/java/com/meu/jarvis/MainActivity.java <<'EOF'
+          package com.meu.jarvis;
+
+          import android.app.*;
+          import android.content.*;
+          import android.content.pm.ResolveInfo;
+          import android.hardware.*;
+          import android.net.Uri;
+          import android.os.*;
+          import android.speech.RecognizerIntent;
+          import android.speech.tts.TextToSpeech;
+          import android.view.Gravity;
+          import android.widget.*;
+          import java.io.*;
+          import java.net.*;
+          import java.text.Normalizer;
+          import java.util.*;
+          import org.json.*;
+
+          public class MainActivity extends Activity implements SensorEventListener {
+            TextToSpeech voz;
+            TextView tela;
+            ImageView foto;
+            Globo globo;
+            SensorManager sensores;
+            boolean ouvindo;
+            long ultimo;
+
+            @Override protected void onCreate(Bundle b) {
+              super.onCreate(b);
+              LinearLayout l = new LinearLayout(this);
+              l.setOrientation(LinearLayout.VERTICAL);
+              l.setGravity(Gravity.CENTER);
+              l.setPadding(48, 48, 48, 48);
+              TextView titulo = texto("J.A.R.V.I.S", 30);
+              titulo.setLetterSpacing(0.3f);
+              foto = new ImageView(this);
+              foto.setAdjustViewBounds(true);
+              globo = new Globo(this);
+              tela = texto("Toque em Falar ou sacuda o celular", 18);
+              l.addView(titulo);
+              l.addView(foto, new LinearLayout.LayoutParams(-1, 400));
+              l.addView(globo, new LinearLayout.LayoutParams(-1, 700));
+              l.addView(tela);
+              l.addView(botao("🎙 FALAR", v -> ouvir()));
+              l.addView(botao("CHAVE DA IA", v -> pedirChave()));
+              l.addView(botao("ESCOLHER IMAGEM", v -> {
+                Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*");
+                startActivityForResult(i, 2);
+              }));
+              ScrollView s = new ScrollView(this);
+              s.setFillViewport(true);
+              s.setBackgroundColor(0xFF020B14);
+              s.addView(l);
+              setContentView(s);
+              mostrarFoto();
+              voz = new TextToSpeech(this, st -> voz.setLanguage(new Locale("pt", "BR")));
+              sensores = (SensorManager) getSystemService(SENSOR_SERVICE);
+              if (Intent.ACTION_ASSIST.equals(getIntent().getAction())) ouvir();
+            }
+
+            TextView texto(String t, int tamanho) {
+              TextView v = new TextView(this);
+              v.setText(t);
+              v.setTextSize(tamanho);
+              v.setTextColor(0xFF5FE6FF);
+              v.setGravity(Gravity.CENTER);
+              return v;
+            }
+
+            Button botao(String t, android.view.View.OnClickListener acao) {
+              Button v = new Button(this);
+              v.setText(t);
+              v.setTextColor(0xFF5FE6FF);
+              v.setBackgroundTintList(android.content.res.ColorStateList.valueOf(0xFF0A2A40));
+              v.setOnClickListener(acao);
+              return v;
+            }
+
+            void mostrarFoto() {
+              String u = getPreferences(0).getString("foto", "");
+              if (!u.isEmpty()) foto.setImageURI(Uri.parse(u));
+              foto.setVisibility(u.isEmpty() ? android.view.View.GONE : android.view.View.VISIBLE);
+            }
+
+            static class Globo extends android.view.View {
+              final android.graphics.Paint tinta = new android.graphics.Paint(1);
+              float angulo, velocidade = 0.5f;
+              Globo(Context c) {
+                super(c);
+                tinta.setStyle(android.graphics.Paint.Style.STROKE);
+                tinta.setStrokeWidth(3);
+                tinta.setColor(0xFF5FE6FF);
+              }
+              @Override protected void onDraw(android.graphics.Canvas c) {
+                float x = getWidth() / 2f, y = getHeight() / 2f, r = Math.min(x, y) - 20;
+                c.drawCircle(x, y, r, tinta);
+                for (int lat = -60; lat <= 60; lat += 30) {
+                  float w = r * (float) Math.cos(Math.toRadians(lat)), dy = r * (float) Math.sin(Math.toRadians(lat));
+                  c.drawOval(x - w, y + dy - w * 0.15f, x + w, y + dy + w * 0.15f, tinta);
+                }
+                for (int m = 0; m < 180; m += 30) {
+                  float w = r * Math.abs((float) Math.cos(Math.toRadians(angulo + m)));
+                  c.drawOval(x - w, y - r, x + w, y + r, tinta);
+                }
+                angulo = (angulo + velocidade) % 360;
+                postInvalidateOnAnimation();
+              }
+            }
+
+
+            @Override protected void onNewIntent(Intent i) {
+              super.onNewIntent(i);
+              if (Intent.ACTION_ASSIST.equals(i.getAction())) ouvir();
+            }
+
+            void ouvir() {
+              if (ouvindo) return;
+              voz.stop();
+              Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+              i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+              i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "pt-BR");
+              try { startActivityForResult(i, 1); ouvindo = true; }
+              catch (ActivityNotFoundException e) { dizer("Seu celular não tem reconhecimento de voz."); }
+            }
+
+            @Override protected void onActivityResult(int req, int res, Intent d) {
+              if (req == 2) {
+                if (res == RESULT_OK && d != null) {
+                  getContentResolver().takePersistableUriPermission(d.getData(), Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                  getPreferences(0).edit().putString("foto", d.getData().toString()).apply();
+                  mostrarFoto();
+                }
+                return;
+              }
+              ouvindo = false;
+              if (req == 1 && res == RESULT_OK && d != null)
+                executar(d.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS).get(0));
+            }
+
+            void dizer(String t) {
+              tela.setText(t);
+              voz.speak(t, TextToSpeech.QUEUE_FLUSH, null, "j");
+            }
+
+            static String limpar(String s) {
+              return Normalizer.normalize(s.toLowerCase(), Normalizer.Form.NFD).replaceAll("\\p{M}", "").trim();
+            }
+
+            ResolveInfo achar(String nome) {
+              Intent i = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
+              ResolveInfo parcial = null;
+              for (ResolveInfo r : getPackageManager().queryIntentActivities(i, 0)) {
+                String n = limpar(r.loadLabel(getPackageManager()).toString());
+                if (n.equals(nome)) return r;
+                if (!nome.isEmpty() && n.contains(nome)) parcial = r;
+              }
+              return parcial;
+            }
+
+            void executar(String fala) {
+              String c = limpar(fala).replaceFirst("^jarvis,? *", "");
+              if (c.matches("(abrir|abre|abra|desinstalar|desinstala|desinstale) .+")) {
+                String nome = c.substring(c.indexOf(' ') + 1).replaceFirst("^(o|a) ", "");
+                ResolveInfo r = achar(nome);
+                if (r == null) { dizer("Não encontrei o app " + nome + "."); return; }
+                String pacote = r.activityInfo.packageName;
+                if (c.startsWith("des")) {
+                  dizer("Confirme na tela, por favor.");
+                  startActivity(new Intent(Intent.ACTION_DELETE, Uri.parse("package:" + pacote)));
+                } else {
+                  dizer("Abrindo, senhor.");
+                  startActivity(getPackageManager().getLaunchIntentForPackage(pacote));
+                }
+              } else if (c.matches("(fechar|fecha|feche|voltar para o inicio|tela inicial).*")) {
+                dizer("Voltando para a tela inicial.");
+                startActivity(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME));
+              } else if (c.contains("que horas")) {
+                dizer("São " + new java.text.SimpleDateFormat("HH:mm").format(new Date()) + ".");
+              } else perguntar(fala);
+            }
+
+            void pedirChave() {
+              EditText e = new EditText(this);
+              e.setHint("Cole a chave do Google AI Studio");
+              new AlertDialog.Builder(this).setView(e)
+                .setPositiveButton("Salvar", (d, w) -> getPreferences(0).edit().putString("k", e.getText().toString().trim()).apply())
+                .show();
+            }
+
+            void perguntar(String fala) {
+              String k = getPreferences(0).getString("k", "");
+              if (k.isEmpty()) {
+                dizer("Preciso da chave da IA para responder. Cole ela aqui.");
+                pedirChave();
+                return;
+              }
+              tela.setText("Pensando...");
+              globo.velocidade = 6;
+              new Thread(() -> {
+                String resposta;
+                try {
+                  HttpURLConnection h = (HttpURLConnection) new URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent").openConnection();
+                  h.setRequestProperty("x-goog-api-key", k);
+                  h.setRequestProperty("Content-Type", "application/json");
+                  h.setDoOutput(true);
+                  h.setConnectTimeout(15000);
+                  h.setReadTimeout(60000);
+                  String p = "Você é o Jarvis, assistente gentil e bem-humorado. Responda em português, em até 3 frases, sem formatação. Agora é " + new Date() + ". Pergunta: " + fala;
+                  JSONObject corpo = new JSONObject().put("contents", new JSONArray().put(
+                    new JSONObject().put("parts", new JSONArray().put(new JSONObject().put("text", p)))));
+                  h.getOutputStream().write(corpo.toString().getBytes("UTF-8"));
+                  if (h.getResponseCode() != 200) throw new IOException("erro " + h.getResponseCode());
+                  Scanner sc = new Scanner(h.getInputStream(), "UTF-8").useDelimiter("\\A");
+                  resposta = new JSONObject(sc.next()).getJSONArray("candidates").getJSONObject(0)
+                    .getJSONObject("content").getJSONArray("parts").getJSONObject(0).getString("text");
+                } catch (Exception ex) {
+                  resposta = "Não consegui falar com a IA. Confira a chave e a internet. Detalhe: " + ex.getMessage();
+                }
+                String r = resposta;
+                runOnUiThread(() -> { globo.velocidade = 0.5f; dizer(r); });
+              }).start();
+            }
+
+            @Override protected void onResume() {
+              super.onResume();
+              sensores.registerListener(this, sensores.getDefaultSensor(Sensor.TYPE_ACCELEROMETER), SensorManager.SENSOR_DELAY_UI);
+            }
+            @Override protected void onPause() { super.onPause(); sensores.unregisterListener(this); }
+            @Override protected void onDestroy() { voz.shutdown(); super.onDestroy(); }
+            @Override public void onAccuracyChanged(Sensor s, int a) {}
+            @Override public void onSensorChanged(SensorEvent e) {
+              double f = Math.sqrt(e.values[0]*e.values[0] + e.values[1]*e.values[1] + e.values[2]*e.values[2]);
+              if (f > 25 && SystemClock.elapsedRealtime() - ultimo > 2000) {
+                ultimo = SystemClock.elapsedRealtime();
+                ouvir();
+              }
+            }
+          }
+          EOF
+      - name: Compilar
+        run: gradle assembleDebug --no-daemon
+      - uses: actions/upload-artifact@v4
+        with:
+          name: jarvis-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
