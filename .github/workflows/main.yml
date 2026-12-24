@@ -201,7 +201,7 @@ jobs:
                   h.setDoOutput(true);
                   h.setConnectTimeout(15000);
                   h.setReadTimeout(60000);
-                  String p = "Você é o Jarvis, assistente gentil e bem-humorado. Responda em português, em até 3 frases, sem formatação. Pergunta: " + fala;
+                  String p = "Você é o Jarvis, assistente gentil e bem-humorado. Agora é " + new Date() + ".Responda em português, em quantas frases quiser, sem formatação. Pergunta: " + fala;
                   JSONObject corpo = new JSONObject().put("contents", new JSONArray().put(
                     new JSONObject().put("parts", new JSONArray().put(new JSONObject().put("text", p)))));
                   h.getOutputStream().write(corpo.toString().getBytes("UTF-8"));
