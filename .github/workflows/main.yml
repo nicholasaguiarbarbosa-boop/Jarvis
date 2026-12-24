@@ -1,0 +1,240 @@
+name: Gerar Jarvis
+on:
+  push:
+  workflow_dispatch:
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Criar o projeto
+        run: |
+          mkdir -p app/src/main/java/com/meu/jarvis
+          cat > settings.gradle <<'EOF'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          include ':app'
+          EOF
+          cat > app/build.gradle <<'EOF'
+          plugins { id 'com.android.application' version '8.7.3' }
+          android {
+            namespace 'com.meu.jarvis'
+            compileSdk 35
+            defaultConfig {
+              applicationId 'com.meu.jarvis'
+              minSdk 26
+              targetSdk 34
+              versionCode 1
+              versionName '1.0'
+            }
+          }
+          EOF
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+            <uses-permission android:name="android.permission.INTERNET"/>
+            <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES"/>
+            <queries>
+              <intent>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+              </intent>
+              <intent><action android:name="android.speech.action.RECOGNIZE_SPEECH"/></intent>
+              <intent><action android:name="android.intent.action.TTS_SERVICE"/></intent>
+            </queries>
+            <application android:label="Jarvis" android:theme="@android:style/Theme.Material.NoActionBar">
+              <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTask">
+                <intent-filter>
+                  <action android:name="android.intent.action.MAIN"/>
+                  <category android:name="android.intent.category.LAUNCHER"/>
+                </intent-filter>
+                <intent-filter>
+                  <action android:name="android.intent.action.ASSIST"/>
+                  <category android:name="android.intent.category.DEFAULT"/>
+                </intent-filter>
+              </activity>
+            </application>
+          </manifest>
+          EOF
+          cat > app/src/main/java/com/meu/jarvis/MainActivity.java <<'EOF'
+          package com.meu.jarvis;
+
+          import android.app.*;
+          import android.content.*;
+          import android.content.pm.ResolveInfo;
+          import android.hardware.*;
+          import android.net.Uri;
+          import android.os.*;
+          import android.speech.RecognizerIntent;
+          import android.speech.tts.TextToSpeech;
+          import android.view.Gravity;
+          import android.widget.*;
+          import java.io.*;
+          import java.net.*;
+          import java.text.Normalizer;
+          import java.util.*;
+          import org.json.*;
+
+          public class MainActivity extends Activity implements SensorEventListener {
+            TextToSpeech voz;
+            TextView tela;
+            SensorManager sensores;
+            boolean ouvindo;
+            long ultimo;
+
+            @Override protected void onCreate(Bundle b) {
+              super.onCreate(b);
+              LinearLayout l = new LinearLayout(this);
+              l.setOrientation(LinearLayout.VERTICAL);
+              l.setGravity(Gravity.CENTER);
+              l.setPadding(48, 48, 48, 48);
+              tela = new TextView(this);
+              tela.setTextSize(20);
+              tela.setGravity(Gravity.CENTER);
+              tela.setText("Toque em Falar ou sacuda o celular");
+              Button falar = new Button(this);
+              falar.setText("🎙 Falar");
+              falar.setOnClickListener(v -> ouvir());
+              Button chave = new Button(this);
+              chave.setText("Chave da IA");
+              chave.setOnClickListener(v -> pedirChave());
+              l.addView(tela); l.addView(falar); l.addView(chave);
+              ScrollView s = new ScrollView(this);
+              s.setFillViewport(true);
+              s.addView(l);
+              setContentView(s);
+              voz = new TextToSpeech(this, st -> voz.setLanguage(new Locale("pt", "BR")));
+              sensores = (SensorManager) getSystemService(SENSOR_SERVICE);
+              if (Intent.ACTION_ASSIST.equals(getIntent().getAction())) ouvir();
+            }
+
+            @Override protected void onNewIntent(Intent i) {
+              super.onNewIntent(i);
+              if (Intent.ACTION_ASSIST.equals(i.getAction())) ouvir();
+            }
+
+            void ouvir() {
+              if (ouvindo) return;
+              voz.stop();
+              Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+              i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+              i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "pt-BR");
+              try { startActivityForResult(i, 1); ouvindo = true; }
+              catch (ActivityNotFoundException e) { dizer("Seu celular não tem reconhecimento de voz."); }
+            }
+
+            @Override protected void onActivityResult(int req, int res, Intent d) {
+              ouvindo = false;
+              if (req == 1 && res == RESULT_OK && d != null)
+                executar(d.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS).get(0));
+            }
+
+            void dizer(String t) {
+              tela.setText(t);
+              voz.speak(t, TextToSpeech.QUEUE_FLUSH, null, "j");
+            }
+
+            static String limpar(String s) {
+              return Normalizer.normalize(s.toLowerCase(), Normalizer.Form.NFD).replaceAll("\\p{M}", "").trim();
+            }
+
+            ResolveInfo achar(String nome) {
+              Intent i = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
+              ResolveInfo parcial = null;
+              for (ResolveInfo r : getPackageManager().queryIntentActivities(i, 0)) {
+                String n = limpar(r.loadLabel(getPackageManager()).toString());
+                if (n.equals(nome)) return r;
+                if (!nome.isEmpty() && n.contains(nome)) parcial = r;
+              }
+              return parcial;
+            }
+
+            void executar(String fala) {
+              String c = limpar(fala).replaceFirst("^jarvis,? *", "");
+              if (c.matches("(abrir|abre|abra|desinstalar|desinstala|desinstale) .+")) {
+                String nome = c.substring(c.indexOf(' ') + 1).replaceFirst("^(o|a) ", "");
+                ResolveInfo r = achar(nome);
+                if (r == null) { dizer("Não encontrei o app " + nome + "."); return; }
+                String pacote = r.activityInfo.packageName;
+                if (c.startsWith("des")) {
+                  dizer("Confirme na tela, por favor.");
+                  startActivity(new Intent(Intent.ACTION_DELETE, Uri.parse("package:" + pacote)));
+                } else {
+                  dizer("Abrindo, senhor.");
+                  startActivity(getPackageManager().getLaunchIntentForPackage(pacote));
+                }
+              } else if (c.matches("(fechar|fecha|feche|voltar para o inicio|tela inicial).*")) {
+                dizer("Voltando para a tela inicial.");
+                startActivity(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME));
+              } else if (c.contains("que horas")) {
+                dizer("São " + new java.text.SimpleDateFormat("HH:mm").format(new Date()) + ".");
+              } else perguntar(fala);
+            }
+
+            void pedirChave() {
+              EditText e = new EditText(this);
+              e.setHint("Cole a chave do Google AI Studio");
+              new AlertDialog.Builder(this).setView(e)
+                .setPositiveButton("Salvar", (d, w) -> getPreferences(0).edit().putString("k", e.getText().toString().trim()).apply())
+                .show();
+            }
+
+            void perguntar(String fala) {
+              String k = getPreferences(0).getString("k", "");
+              if (k.isEmpty()) {
+                dizer("Vou pesquisar no Google.");
+                startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/search?q=" + Uri.encode(fala))));
+                return;
+              }
+              tela.setText("Pensando...");
+              new Thread(() -> {
+                String resposta;
+                try {
+                  HttpURLConnection h = (HttpURLConnection) new URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent").openConnection();
+                  h.setRequestProperty("x-goog-api-key", k);
+                  h.setRequestProperty("Content-Type", "application/json");
+                  h.setDoOutput(true);
+                  h.setConnectTimeout(15000);
+                  h.setReadTimeout(60000);
+                  String p = "Você é o Jarvis, assistente gentil e bem-humorado. Responda em português, em até 3 frases, sem formatação. Pergunta: " + fala;
+                  JSONObject corpo = new JSONObject().put("contents", new JSONArray().put(
+                    new JSONObject().put("parts", new JSONArray().put(new JSONObject().put("text", p)))));
+                  h.getOutputStream().write(corpo.toString().getBytes("UTF-8"));
+                  Scanner sc = new Scanner(h.getInputStream(), "UTF-8").useDelimiter("\\A");
+                  resposta = new JSONObject(sc.next()).getJSONArray("candidates").getJSONObject(0)
+                    .getJSONObject("content").getJSONArray("parts").getJSONObject(0).getString("text");
+                } catch (Exception ex) {
+                  resposta = "Não consegui falar com a IA. Confira a chave e a internet.";
+                }
+                String r = resposta;
+                runOnUiThread(() -> dizer(r));
+              }).start();
+            }
+
+            @Override protected void onResume() {
+              super.onResume();
+              sensores.registerListener(this, sensores.getDefaultSensor(Sensor.TYPE_ACCELEROMETER), SensorManager.SENSOR_DELAY_UI);
+            }
+            @Override protected void onPause() { super.onPause(); sensores.unregisterListener(this); }
+            @Override protected void onDestroy() { voz.shutdown(); super.onDestroy(); }
+            @Override public void onAccuracyChanged(Sensor s, int a) {}
+            @Override public void onSensorChanged(SensorEvent e) {
+              double f = Math.sqrt(e.values[0]*e.values[0] + e.values[1]*e.values[1] + e.values[2]*e.values[2]);
+              if (f > 25 && SystemClock.elapsedRealtime() - ultimo > 2000) {
+                ultimo = SystemClock.elapsedRealtime();
+                ouvir();
+              }
+            }
+          }
+          EOF
+      - name: Compilar
+        run: gradle assembleDebug --no-daemon
+      - uses: actions/upload-artifact@v4
+        with:
+          name: jarvis-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
