@@ -35,9 +35,18 @@ jobs:
             }
           }
           EOF
+          mkdir -p app/src/main/res/drawable
+          cat > app/src/main/res/drawable/icone.xml <<'EOF'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+            <path android:fillColor="#020B14" android:pathData="M0,0h108v108h-108z"/>
+            <path android:strokeColor="#5FE6FF" android:strokeWidth="3" android:pathData="M24,54a30,30 0 1,0 60,0a30,30 0 1,0 -60,0 M40,54a14,30 0 1,0 28,0a14,30 0 1,0 -28,0 M24,54h60 M29,38h50 M29,70h50 M54,24v60"/>
+          </vector>
+          EOF
           cat > app/src/main/AndroidManifest.xml <<'EOF'
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
             <uses-permission android:name="android.permission.INTERNET"/>
+            <uses-permission android:name="android.permission.RECORD_AUDIO"/>
+            <queries><intent><action android:name="android.speech.RecognitionService"/></intent></queries>
             <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES"/>
             <queries>
               <intent>
@@ -47,7 +56,7 @@ jobs:
               <intent><action android:name="android.speech.action.RECOGNIZE_SPEECH"/></intent>
               <intent><action android:name="android.intent.action.TTS_SERVICE"/></intent>
             </queries>
-            <application android:label="Jarvis" android:theme="@android:style/Theme.Material.NoActionBar">
+            <application android:label="Jarvis" android:icon="@drawable/icone" android:theme="@android:style/Theme.Material.NoActionBar">
               <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTask">
                 <intent-filter>
                   <action android:name="android.intent.action.MAIN"/>
@@ -105,7 +114,17 @@ jobs:
               l.addView(foto, new LinearLayout.LayoutParams(-1, 400));
               l.addView(globo, new LinearLayout.LayoutParams(-1, 700));
               l.addView(tela);
+              EditText campo = new EditText(this);
+              campo.setHint("Ou digite aqui");
+              campo.setTextColor(0xFFFFFFFF);
+              campo.setHintTextColor(0xFF5A8899);
+              l.addView(campo, new LinearLayout.LayoutParams(-1, -2));
+              l.addView(botao("ENVIAR", v -> {
+                String t = campo.getText().toString().trim();
+                if (!t.isEmpty()) { campo.setText(""); executar(t); }
+              }));
               l.addView(botao("🎙 FALAR", v -> ouvir()));
+              l.addView(botao("TROCAR VOZ", v -> trocarVoz()));
               l.addView(botao("CHAVE DA IA", v -> pedirChave()));
               l.addView(botao("ESCOLHER IMAGEM", v -> {
                 Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*");
@@ -117,7 +136,7 @@ jobs:
               s.addView(l);
               setContentView(s);
               mostrarFoto();
-              voz = new TextToSpeech(this, st -> voz.setLanguage(new Locale("pt", "BR")));
+              voz = new TextToSpeech(this, st -> { voz.setLanguage(new Locale("pt", "BR")); voz.setPitch(0.85f); });
               sensores = (SensorManager) getSystemService(SENSOR_SERVICE);
               if (Intent.ACTION_ASSIST.equals(getIntent().getAction())) ouvir();
             }
@@ -148,43 +167,100 @@ jobs:
 
             static class Globo extends android.view.View {
               final android.graphics.Paint tinta = new android.graphics.Paint(1);
-              float angulo, velocidade = 0.5f;
+              final ArrayList<double[]> terra = new ArrayList<>();
+              float angulo, velocidade = 0.4f;
               Globo(Context c) {
                 super(c);
-                tinta.setStyle(android.graphics.Paint.Style.STROKE);
-                tinta.setStrokeWidth(3);
-                tinta.setColor(0xFF5FE6FF);
+                // continentes aproximados: latitude, longitude, raio vertical, raio horizontal
+                int[][] m = {{50,-105,20,38},{66,-150,9,18},{28,-102,13,13},{14,-87,6,8},{73,-40,11,18},{-6,-60,14,22},{-25,-60,17,13},{-45,-70,11,5},
+                  {18,10,17,27},{-8,22,26,16},{-20,47,8,4},{50,15,11,24},{64,20,8,12},{58,90,18,75},{35,95,15,35},{22,48,11,12},{20,79,13,9},{12,104,10,8},{-2,115,5,18},{-25,134,13,20},{-82,0,8,180}};
+                for (int lat = -84; lat <= 84; lat += 3) {
+                  double passo = 3 / Math.cos(Math.toRadians(lat));
+                  for (double lon = -180; lon < 180; lon += passo)
+                    for (int[] e : m) {
+                      double dy = (lat - e[0]) / (double) e[2], dx = (lon - e[1]) / e[3];
+                      if (dx * dx + dy * dy <= 1) { terra.add(new double[]{Math.toRadians(lat), Math.toRadians(lon)}); break; }
+                    }
+                }
               }
               @Override protected void onDraw(android.graphics.Canvas c) {
                 float x = getWidth() / 2f, y = getHeight() / 2f, r = Math.min(x, y) - 20;
+                tinta.setStyle(android.graphics.Paint.Style.FILL);
+                tinta.setShader(new android.graphics.RadialGradient(x - r / 3, y - r / 3, r * 1.6f, 0xFF12639A, 0xFF010711, android.graphics.Shader.TileMode.CLAMP));
                 c.drawCircle(x, y, r, tinta);
-                for (int lat = -60; lat <= 60; lat += 30) {
-                  float w = r * (float) Math.cos(Math.toRadians(lat)), dy = r * (float) Math.sin(Math.toRadians(lat));
-                  c.drawOval(x - w, y + dy - w * 0.15f, x + w, y + dy + w * 0.15f, tinta);
+                tinta.setShader(null);
+                tinta.setColor(0xFF7CF5FF);
+                for (double[] q : terra) {
+                  double lon = q[1] + Math.toRadians(angulo), z = Math.cos(q[0]) * Math.cos(lon);
+                  if (z <= 0) continue;
+                  tinta.setAlpha((int) (60 + 195 * z));
+                  c.drawCircle(x + (float) (r * Math.cos(q[0]) * Math.sin(lon)), y - (float) (r * Math.sin(q[0])), r * (0.008f + 0.012f * (float) z), tinta);
                 }
-                for (int m = 0; m < 180; m += 30) {
-                  float w = r * Math.abs((float) Math.cos(Math.toRadians(angulo + m)));
-                  c.drawOval(x - w, y - r, x + w, y + r, tinta);
-                }
+                tinta.setStyle(android.graphics.Paint.Style.STROKE);
+                tinta.setStrokeWidth(4);
+                tinta.setAlpha(180);
+                c.drawCircle(x, y, r + 4, tinta);
+                tinta.setAlpha(90);
+                c.drawOval(x - r - 18, y - r * 0.22f, x + r + 18, y + r * 0.22f, tinta);
                 angulo = (angulo + velocidade) % 360;
                 postInvalidateOnAnimation();
               }
             }
-
 
             @Override protected void onNewIntent(Intent i) {
               super.onNewIntent(i);
               if (Intent.ACTION_ASSIST.equals(i.getAction())) ouvir();
             }
 
+            android.speech.SpeechRecognizer ouvido;
+
             void ouvir() {
-              if (ouvindo) return;
+              if (checkSelfPermission("android.permission.RECORD_AUDIO") != 0) {
+                requestPermissions(new String[]{"android.permission.RECORD_AUDIO"}, 3);
+                tela.setText("Permita o microfone e toque em Falar.");
+                return;
+              }
               voz.stop();
+              if (ouvido != null) ouvido.destroy();
+              ouvido = android.speech.SpeechRecognizer.createSpeechRecognizer(this);
+              ouvido.setRecognitionListener(new android.speech.RecognitionListener() {
+                public void onReadyForSpeech(Bundle x) { tela.setText("Ouvindo..."); globo.velocidade = 2; }
+                public void onResults(Bundle x) {
+                  globo.velocidade = 0.4f;
+                  executar(x.getStringArrayList(android.speech.SpeechRecognizer.RESULTS_RECOGNITION).get(0));
+                }
+                public void onError(int e) { globo.velocidade = 0.4f; tela.setText("Não ouvi. Toque em Falar de novo. (erro " + e + ")"); }
+                public void onBeginningOfSpeech() {}
+                public void onRmsChanged(float v) {}
+                public void onBufferReceived(byte[] v) {}
+                public void onEndOfSpeech() {}
+                public void onPartialResults(Bundle x) {}
+                public void onEvent(int t, Bundle x) {}
+              });
               Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
               i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
               i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "pt-BR");
-              try { startActivityForResult(i, 1); ouvindo = true; }
-              catch (ActivityNotFoundException e) { dizer("Seu celular não tem reconhecimento de voz."); }
+              ouvido.startListening(i);
+            }
+
+            void trocarVoz() {
+              ArrayList<android.speech.tts.Voice> vs = new ArrayList<>();
+              if (voz.getVoices() != null)
+                for (android.speech.tts.Voice v : voz.getVoices())
+                  if (v.getLocale().getLanguage().startsWith("p") && v.getLocale().getCountry().startsWith("BR")) vs.add(v);
+              if (vs.isEmpty()) { dizer("Não achei outras vozes."); return; }
+              Collections.sort(vs, (a, z) -> a.getName().compareTo(z.getName()));
+              int n = (getPreferences(0).getInt("voz", -1) + 1) % vs.size();
+              getPreferences(0).edit().putInt("voz", n).apply();
+              voz.setVoice(vs.get(n));
+              voz.setPitch(0.85f);
+              dizer("Voz " + (n + 1) + " de " + vs.size() + ". Às suas ordens, senhor.");
+            }
+
+            void responder(String r) {
+              r = r.replace("*", "").trim();
+              tela.setText(r);
+              voz.speak(r.split("\n")[0], TextToSpeech.QUEUE_FLUSH, null, "j");
             }
 
             @Override protected void onActivityResult(int req, int res, Intent d) {
@@ -196,9 +272,6 @@ jobs:
                 }
                 return;
               }
-              ouvindo = false;
-              if (req == 1 && res == RESULT_OK && d != null)
-                executar(d.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS).get(0));
             }
 
             void dizer(String t) {
@@ -223,7 +296,26 @@ jobs:
 
             void executar(String fala) {
               String c = limpar(fala).replaceFirst("^jarvis,? *", "");
-              if (c.matches("(abrir|abre|abra|desinstalar|desinstala|desinstale) .+")) {
+              if (c.contains("lanterna")) {
+                boolean ligar = !c.matches(".*(deslig|apag).*");
+                try {
+                  android.hardware.camera2.CameraManager cm = (android.hardware.camera2.CameraManager) getSystemService(CAMERA_SERVICE);
+                  for (String id : cm.getCameraIdList())
+                    if (Boolean.TRUE.equals(cm.getCameraCharacteristics(id).get(android.hardware.camera2.CameraCharacteristics.FLASH_INFO_AVAILABLE))) {
+                      cm.setTorchMode(id, ligar);
+                      dizer(ligar ? "Lanterna ligada." : "Lanterna desligada.");
+                      return;
+                    }
+                  dizer("Não achei a lanterna.");
+                } catch (Exception e) { dizer("Não consegui usar a lanterna."); }
+              } else if (c.contains("volume")) {
+                android.media.AudioManager am = (android.media.AudioManager) getSystemService(AUDIO_SERVICE);
+                am.adjustStreamVolume(3, c.matches(".*(abaix|diminu|baix).*") ? -1 : 1, 1);
+                dizer("Volume ajustado.");
+              } else if (c.matches(".*(wi-?fi|bluetooth).*")) {
+                dizer("Abrindo os ajustes.");
+                startActivity(new Intent(c.contains("bluetooth") ? android.provider.Settings.ACTION_BLUETOOTH_SETTINGS : android.provider.Settings.ACTION_WIFI_SETTINGS));
+              } else if (c.matches("(abrir|abre|abra|desinstalar|desinstala|desinstale) .+")) {
                 String nome = c.substring(c.indexOf(' ') + 1).replaceFirst("^(o|a) ", "");
                 ResolveInfo r = achar(nome);
                 if (r == null) { dizer("Não encontrei o app " + nome + "."); return; }
@@ -263,13 +355,13 @@ jobs:
               new Thread(() -> {
                 String resposta;
                 try {
-                  HttpURLConnection h = (HttpURLConnection) new URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent").openConnection();
+                  HttpURLConnection h = (HttpURLConnection) new URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-lite-latest:generateContent").openConnection();
                   h.setRequestProperty("x-goog-api-key", k);
                   h.setRequestProperty("Content-Type", "application/json");
                   h.setDoOutput(true);
                   h.setConnectTimeout(15000);
-                  h.setReadTimeout(60000);
-                  String p = "Você é o Jarvis, assistente gentil e bem-humorado. Responda em português, em até 3 frases, sem formatação. Agora é " + new Date() + ". Pergunta: " + fala;
+                  h.setReadTimeout(30000);
+                  String p = "Você é o Jarvis, assistente gentil e bem-humorado. Responda em português, sem formatação. Na primeira linha, uma resposta curta e direta; nas linhas seguintes, no máximo 4 frases de detalhes. Agora é " + new Date() + ". Pergunta: " + fala;
                   JSONObject corpo = new JSONObject().put("contents", new JSONArray().put(
                     new JSONObject().put("parts", new JSONArray().put(new JSONObject().put("text", p)))));
                   h.getOutputStream().write(corpo.toString().getBytes("UTF-8"));
@@ -281,7 +373,7 @@ jobs:
                   resposta = "Não consegui falar com a IA. Confira a chave e a internet. Detalhe: " + ex.getMessage();
                 }
                 String r = resposta;
-                runOnUiThread(() -> { globo.velocidade = 0.5f; dizer(r); });
+                runOnUiThread(() -> { globo.velocidade = 0.4f; responder(r); });
               }).start();
             }
 
