@@ -124,6 +124,11 @@ jobs:
             TextToSpeech voz;
             TextView tela;
             ImageView foto;
+            ProgressBar barra;
+            android.animation.ObjectAnimator enchendo;
+            boolean porVoz;
+            static int cor = 0xFF5FE6FF;
+            android.media.ToneGenerator bipe;
             String anexo, tipo;
             Globo globo;
             SensorManager sensores;
@@ -132,6 +137,7 @@ jobs:
 
             @Override protected void onCreate(Bundle b) {
               super.onCreate(b);
+              cor = getSharedPreferences("MainActivity", 0).getInt("cor", 0xFF5FE6FF);
               LinearLayout l = new LinearLayout(this);
               l.setOrientation(LinearLayout.VERTICAL);
               l.setGravity(Gravity.CENTER);
@@ -142,18 +148,7 @@ jobs:
               foto.setAdjustViewBounds(true);
               globo = new Globo(this);
               tela = texto("Toque em Falar ou sacuda o celular", 18);
-              Button engrenagem = botao("⚙", v -> new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
-                .setTitle("Configurações")
-                .setItems(new String[]{"Chave da IA", "Trocar voz", "Escolher imagem", "Comandos", "Conversas", "Minha memória", "Bolinha flutuante"}, (d, n) -> {
-                  if (n == 0) pedirChave();
-                  else if (n == 1) trocarVoz();
-                  else if (n == 3) aviso("Comandos", "abrir [app]\ndesinstalar [app]\nfechar (volta ao início)\nque horas\nalarme às 7:30\ntimer de 5 minutos\nligar/desligar lanterna\naumentar/baixar volume\nabrir Wi-Fi ou Bluetooth\nbrilho\nabrir câmera\nmande para [contato] no WhatsApp dizendo [texto]\nlembre que ... (guarda na memória)\nQualquer outra frase vai para a IA.");
-                  else if (n == 4) conversas();
-                  else if (n == 5) new AlertDialog.Builder(this).setTitle("Minha memória").setMessage(getSharedPreferences("MainActivity", 0).getString("mem", "Vazia. Diga: lembre que ..."))
-                    .setPositiveButton("Fechar", null).setNegativeButton("Apagar", (x, y) -> getSharedPreferences("MainActivity", 0).edit().remove("mem").apply()).show();
-                  else if (n == 6) bolha();
-                  else startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*"), 2);
-                }).show());
+              Button engrenagem = botao("⚙", v -> config());
               engrenagem.setTextSize(16);
               engrenagem.setMinWidth(0);
               engrenagem.setMinimumWidth(0);
@@ -167,7 +162,43 @@ jobs:
               l.addView(titulo);
               l.addView(foto, new LinearLayout.LayoutParams(-1, 400));
               l.addView(globo, new LinearLayout.LayoutParams(-1, 700));
+              barra = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+              barra.setMax(1000);
+              barra.setProgressTintList(android.content.res.ColorStateList.valueOf(cor));
+              barra.setScaleY(3);
+              barra.setVisibility(android.view.View.GONE);
+              l.addView(barra, new LinearLayout.LayoutParams(-1, 80));
+              tela.setBackground(caixa());
+              tela.setPadding(36, 28, 36, 28);
+              tela.setOnLongClickListener(v -> {
+                ((ClipboardManager) getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("Jarvis", tela.getText()));
+                Toast.makeText(this, "Copiado", Toast.LENGTH_SHORT).show();
+                return true;
+              });
+              Globo.estilo = getSharedPreferences("MainActivity", 0).getInt("estilo", 0);
               l.addView(tela);
+              LinearLayout fila = new LinearLayout(this);
+              String[] nomes = {"🔦 Luz", "📷 Câmera", "⏯ Música", "⏱ Timer 5"};
+              int marcados = getSharedPreferences("MainActivity", 0).getInt("atalhos", 7);
+              final boolean[] luz = {false};
+              for (int k = 0; k < nomes.length; k++) {
+                if ((marcados & (1 << k)) == 0) continue;
+                final int qual = k;
+                Button atalho = botao(nomes[k], v -> {
+                  porVoz = false;
+                  if (qual == 0) { luz[0] = !luz[0]; executar(luz[0] ? "ligar lanterna" : "desligar lanterna"); }
+                  else if (qual == 1) executar("abrir camera");
+                  else if (qual == 2) {
+                    android.media.AudioManager som = (android.media.AudioManager) getSystemService(AUDIO_SERVICE);
+                    som.dispatchMediaKeyEvent(new android.view.KeyEvent(0, 85));
+                    som.dispatchMediaKeyEvent(new android.view.KeyEvent(1, 85));
+                  } else executar("timer de 5 minutos");
+                });
+                atalho.setTextSize(11);
+                atalho.setLetterSpacing(0);
+                fila.addView(atalho, new LinearLayout.LayoutParams(0, -2, 1));
+              }
+              l.addView(fila, new LinearLayout.LayoutParams(-1, -2));
               EditText campo = new EditText(this);
               campo.setHint("Ou digite aqui");
               campo.setTextColor(0xFFFFFFFF);
@@ -175,7 +206,7 @@ jobs:
               l.addView(campo, new LinearLayout.LayoutParams(-1, -2));
               l.addView(botao("ENVIAR", v -> {
                 String t = campo.getText().toString().trim();
-                if (!t.isEmpty()) { campo.setText(""); executar(t); }
+                if (!t.isEmpty()) { campo.setText(""); porVoz = false; executar(t); }
               }));
               l.addView(botao("🎙 FALAR", v -> ouvir()));
               l.addView(botao("📎 FOTO OU ARQUIVO", v -> startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
@@ -183,7 +214,7 @@ jobs:
                 .putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"image/*", "application/pdf", "text/plain"}), 4)));
               ScrollView s = new ScrollView(this);
               s.setFillViewport(true);
-              s.setBackgroundColor(0xFF020B14);
+              s.setBackground(new android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM, new int[]{0xFF01040A, 0xFF000000 | ((cor >> 2) & 0x1F1F2F), 0xFF01040A}));
               s.addView(l);
               setContentView(s);
               mostrarFoto();
@@ -218,7 +249,8 @@ jobs:
                   int h = Calendar.getInstance().get(Calendar.HOUR_OF_DAY);
                   String oi = h < 5 ? "Boa madrugada" : h < 12 ? "Bom dia" : h < 18 ? "Boa tarde" : "Boa noite";
                   String[] fim = {", senhor. No que posso ajudar?", "! E aí, o que vamos fazer?", "! Tudo pronto por aqui."};
-                  dizer(oi + fim[new Random().nextInt(fim.length)]);
+                  int bateria = ((BatteryManager) getSystemService(BATTERY_SERVICE)).getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY);
+                  dizer(oi + fim[new Random().nextInt(fim.length)] + " Agora são " + new java.text.SimpleDateFormat("HH:mm").format(new Date()) + " e a bateria está em " + bateria + " por cento.");
                 }
               });
               sensores = (SensorManager) getSystemService(SENSOR_SERVICE);
@@ -229,7 +261,7 @@ jobs:
               TextView v = new TextView(this);
               v.setText(t);
               v.setTextSize(tamanho);
-              v.setTextColor(0xFF5FE6FF);
+              v.setTextColor(MainActivity.cor);
               v.setGravity(Gravity.CENTER);
               return v;
             }
@@ -237,11 +269,11 @@ jobs:
             Button botao(String t, android.view.View.OnClickListener acao) {
               Button v = new Button(this);
               v.setText(t);
-              v.setTextColor(0xFF5FE6FF);
+              v.setTextColor(MainActivity.cor);
               android.graphics.drawable.GradientDrawable fundo = new android.graphics.drawable.GradientDrawable();
               fundo.setColor(0xFF07202F);
               fundo.setCornerRadius(60);
-              fundo.setStroke(3, 0xFF5FE6FF);
+              fundo.setStroke(3, MainActivity.cor);
               v.setBackground(fundo);
               v.setLetterSpacing(0.15f);
               LinearLayout.LayoutParams m = new LinearLayout.LayoutParams(-1, -2);
@@ -260,6 +292,7 @@ jobs:
             static class Globo extends android.view.View {
               final android.graphics.Paint tinta = new android.graphics.Paint(1);
               final ArrayList<double[]> terra = new ArrayList<>();
+              static int estilo;
               float angulo, velocidade = 0.4f, forma = 0;
               Globo(Context c) {
                 super(c);
@@ -276,12 +309,40 @@ jobs:
                 }
               }
               @Override protected void onDraw(android.graphics.Canvas c) {
-                float x = getWidth() / 2f, y = getHeight() / 2f, r = Math.min(x, y) - 20;
+                float x = getWidth() / 2f, y = getHeight() / 2f, r = Math.min(x, y) - 40;
+                if (estilo != 0) {
+                  tinta.setStyle(android.graphics.Paint.Style.STROKE);
+                  tinta.setStrokeWidth(5);
+                  tinta.setColor(MainActivity.cor);
+                  if (estilo == 1) {
+                    for (int k = 1; k <= 4; k++) c.drawCircle(x, y, r * k / 4, tinta);
+                    c.drawLine(x - r, y, x + r, y, tinta);
+                    c.drawLine(x, y - r, x, y + r, tinta);
+                    tinta.setStyle(android.graphics.Paint.Style.FILL);
+                    for (int k = 0; k < 20; k++) {
+                      tinta.setAlpha(160 - k * 8);
+                      c.drawArc(x - r, y - r, x + r, y + r, angulo - k * 4, 4, true, tinta);
+                    }
+                  } else {
+                    for (int k = 0; k < 60; k++) {
+                      double a = Math.toRadians(k * 6 + angulo / 3);
+                      float fim = r * (0.7f + 0.3f * (float) Math.abs(Math.sin(Math.toRadians(angulo * 2 + k * 37))));
+                      c.drawLine(x + (float) Math.cos(a) * r * 0.5f, y + (float) Math.sin(a) * r * 0.5f, x + (float) Math.cos(a) * fim, y + (float) Math.sin(a) * fim, tinta);
+                    }
+                    c.drawCircle(x, y, r * 0.4f, tinta);
+                    tinta.setStyle(android.graphics.Paint.Style.FILL);
+                    tinta.setAlpha(90);
+                    c.drawCircle(x, y, r * 0.3f, tinta);
+                  }
+                  angulo = (angulo + velocidade * 3) % 1080;
+                  postInvalidateDelayed(50);
+                  return;
+                }
                 tinta.setStyle(android.graphics.Paint.Style.FILL);
-                tinta.setShader(new android.graphics.RadialGradient(x - r / 3, y - r / 3, r * 1.6f, 0xFF12639A, 0xFF010711, android.graphics.Shader.TileMode.CLAMP));
+                tinta.setShader(new android.graphics.RadialGradient(x - r / 3, y - r / 3, r * 1.6f, (0xFF000000 | ((MainActivity.cor >> 1) & 0x3F3F5F)), 0xFF010711, android.graphics.Shader.TileMode.CLAMP));
                 c.drawCircle(x, y, r, tinta);
                 tinta.setShader(null);
-                tinta.setColor(0xFF7CF5FF);
+                tinta.setColor(MainActivity.cor);
                 for (double[] q : terra) {
                   double lon = q[1] + Math.toRadians(angulo), z = Math.cos(q[0]) * Math.cos(lon);
                   if (z <= 0) continue;
@@ -293,11 +354,16 @@ jobs:
                 tinta.setStrokeWidth(4);
                 tinta.setAlpha(180);
                 c.drawCircle(x, y, r + 4, tinta);
+                tinta.setStrokeWidth(8);
+                float giro = angulo * 3;
+                for (int k = 0; k < 3; k++) c.drawArc(x - r - 16, y - r - 16, x + r + 16, y + r + 16, giro + k * 120, 45, false, tinta);
+                for (int k = 0; k < 4; k++) c.drawArc(x - r - 30, y - r - 30, x + r + 30, y + r + 30, -giro + k * 90, 20, false, tinta);
+                tinta.setStrokeWidth(4);
                 tinta.setAlpha(90);
                 c.drawOval(x - r - 18, y - r * 0.22f, x + r + 18, y + r * 0.22f, tinta);
-                forma = Math.min(1, forma + 0.008f);
-                angulo = (angulo + velocidade) % 360;
-                postInvalidateOnAnimation();
+                forma = Math.min(1, forma + 0.025f);
+                angulo = (angulo + velocidade * 3) % 360;
+                postInvalidateDelayed(50);
               }
             }
 
@@ -321,9 +387,10 @@ jobs:
                 public void onReadyForSpeech(Bundle x) { tela.setText("Ouvindo..."); globo.velocidade = 2; }
                 public void onResults(Bundle x) {
                   globo.velocidade = 0.4f;
+                  porVoz = true;
                   executar(x.getStringArrayList(android.speech.SpeechRecognizer.RESULTS_RECOGNITION).get(0));
                 }
-                public void onError(int e) { globo.velocidade = 0.4f; tela.setText("Não ouvi. Toque em Falar de novo. (erro " + e + ")"); }
+                public void onError(int e) { porVoz = false; globo.velocidade = 0.4f; tela.setText("Não ouvi. Toque em Falar de novo. (erro " + e + ")"); }
                 public void onBeginningOfSpeech() {}
                 public void onRmsChanged(float v) {}
                 public void onBufferReceived(byte[] v) {}
@@ -334,6 +401,10 @@ jobs:
               Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
               i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
               i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "pt-BR");
+              try {
+                if (bipe == null) bipe = new android.media.ToneGenerator(3, 60);
+                bipe.startTone(android.media.ToneGenerator.TONE_PROP_BEEP, 150);
+              } catch (RuntimeException semSom) {}
               ouvido.startListening(i);
             }
 
@@ -407,18 +478,31 @@ jobs:
                 dizer("Permita os contatos e repita o comando.");
                 return;
               }
-              String alvo = limpar(nome), numero = null, achado = null;
+          nome = nome.replaceAll("(?iu)\\b(no|do|pelo)\\s+(whatsapp|whats|zap)\\b", " ").replaceFirst("(?iu)^\\s*((o|a)\\s+)?((meu|minha)\\s+)?(contato\\s+)?(chamad[oa]\\s+)?", "").replaceAll("\\s+", " ").trim();
+          String alvo = limpar(nome), numero = null, achado = null;
               Set<String> parecidos = new HashSet<>();
+              int lidos = 0;
+              if (nome.matches("[0-9+() -]{8,}")) { numero = nome; achado = nome; }
+              else
               try (android.database.Cursor q = getContentResolver().query(android.provider.ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
                   new String[]{"display_name", "data1"}, null, null, null)) {
                 while (q != null && q.moveToNext()) {
                   String n = q.getString(0), t = q.getString(1);
                   if (n == null || t == null) continue;
+                  lidos++;
                   if (limpar(n).equals(alvo)) { achado = n; numero = t; parecidos.clear(); break; }
                   if (limpar(n).contains(alvo)) { parecidos.add(n); achado = n; numero = t; }
                 }
               }
-              if (numero == null) { dizer("Não achei o contato " + nome + "."); return; }
+              if (numero == null) {
+                Intent escolher = new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, texto);
+                if (getPackageManager().getLaunchIntentForPackage("com.whatsapp") != null) escolher.setPackage("com.whatsapp");
+                try {
+                  startActivity(escolher);
+                  dizer("Escolha " + nome + " no WhatsApp e toque em enviar.");
+                } catch (ActivityNotFoundException e) { dizer("Não encontrei o WhatsApp."); }
+                return;
+              }
               if (parecidos.size() > 1) { dizer("Achei mais de um contato parecido com " + nome + ". Diga o nome completo."); return; }
               String d = numero.replaceAll("[^0-9]", "");
               if (!numero.trim().startsWith("+")) {
@@ -426,11 +510,103 @@ jobs:
                 if (d.length() == 10 || d.length() == 11) d = "55" + d;
               }
               try {
-                startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/" + d + "?text=" + Uri.encode(texto))).setPackage("com.whatsapp"));
+                Intent zap = new Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/" + d + "?text=" + Uri.encode(texto)));
+                if (getPackageManager().getLaunchIntentForPackage("com.whatsapp") != null) zap.setPackage("com.whatsapp");
+                startActivity(zap);
                 dizer("Mensagem pronta para " + achado + ". Confira e toque em enviar.");
               } catch (ActivityNotFoundException e) { dizer("Não encontrei o WhatsApp."); }
             }
 
+            void escolherCor() {
+              int[] cores = {0xFF5FE6FF, 0xFFFF5A5A, 0xFFFFC94D, 0xFF5CFF9D, 0xFFC08CFF};
+              new AlertDialog.Builder(this).setTitle("Cor do Jarvis").setItems(new String[]{"Azul", "Vermelho", "Dourado", "Verde", "Roxo"}, (d, n) -> {
+                getSharedPreferences("MainActivity", 0).edit().putInt("cor", cores[n]).apply();
+                recreate();
+              }).show();
+            }
+
+            void escolherAtalhos() {
+              int atual = getSharedPreferences("MainActivity", 0).getInt("atalhos", 7);
+              boolean[] m = {(atual & 1) != 0, (atual & 2) != 0, (atual & 4) != 0, (atual & 8) != 0};
+              new AlertDialog.Builder(this).setTitle("Atalhos na tela")
+                .setMultiChoiceItems(new String[]{"Lanterna", "Câmera", "Música", "Timer de 5 min"}, m, (d, n, sim) -> m[n] = sim)
+                .setPositiveButton("Salvar", (d, w) -> {
+                  int novo = 0;
+                  for (int k = 0; k < m.length; k++) if (m[k]) novo |= 1 << k;
+                  getSharedPreferences("MainActivity", 0).edit().putInt("atalhos", novo).apply();
+                  recreate();
+                }).show();
+            }
+            GradientDrawableCaixa caixa() { return new GradientDrawableCaixa(); }
+
+            void config() {
+              Dialog d = new Dialog(this, android.R.style.Theme_Material_Dialog_NoActionBar);
+              LinearLayout l = new LinearLayout(this);
+              l.setOrientation(LinearLayout.VERTICAL);
+              l.setPadding(40, 40, 40, 40);
+              l.addView(texto("⚙ CONFIGURAÇÕES", 18));
+              String[] itens = {"🔑 Chave da IA", "🗣 Trocar voz", "🖼 Imagem", "📋 Comandos", "💬 Conversas", "🧠 Memória", "◈ Bolinha", "🎨 Cor", "⚡ Atalhos", "🌐 Visual"};
+              for (int k = 0; k < itens.length; k++) {
+                final int qual = k;
+                l.addView(botao(itens[k], v -> { d.dismiss(); opcao(qual); }));
+              }
+              ScrollView s = new ScrollView(this);
+              s.addView(l);
+              s.setBackground(caixa());
+              d.setContentView(s);
+              d.getWindow().setBackgroundDrawableResource(android.R.color.transparent);
+              d.show();
+              glitch(s);
+            }
+
+            void opcao(int n) {
+              if (n == 9) {
+                new AlertDialog.Builder(this).setTitle("Visual").setItems(new String[]{"Globo", "Radar", "Núcleo de energia"}, (x, y) -> {
+                  getSharedPreferences("MainActivity", 0).edit().putInt("estilo", y).apply();
+                  Globo.estilo = y;
+                  glitch(globo);
+                }).show();
+                return;
+              }
+              if (n == 0) pedirChave();
+                  else if (n == 1) trocarVoz();
+                  else if (n == 3) aviso("Comandos", "abrir [app]\ndesinstalar [app]\nfechar (volta ao início)\nque horas\nalarme às 7:30\ntimer de 5 minutos\nligar/desligar lanterna\naumentar/baixar volume\nabrir Wi-Fi ou Bluetooth\nbrilho\nabrir câmera\npausar música / próxima música\nobrigado (encerra a conversa)\nmande para [contato] no WhatsApp dizendo [texto]\nlembre que ... (guarda na memória)\nQualquer outra frase vai para a IA.");
+                  else if (n == 4) conversas();
+                  else if (n == 5) new AlertDialog.Builder(this).setTitle("Minha memória").setMessage(getSharedPreferences("MainActivity", 0).getString("mem", "Vazia. Diga: lembre que ..."))
+                    .setPositiveButton("Fechar", null).setNegativeButton("Apagar", (x, y) -> getSharedPreferences("MainActivity", 0).edit().remove("mem").apply()).show();
+                  else if (n == 6) bolha();
+                  else if (n == 7) escolherCor();
+                  else if (n == 8) escolherAtalhos();
+                  else startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*"), 2);
+            }
+
+            void glitch(android.view.View v) {
+              android.animation.ObjectAnimator.ofFloat(v, "translationX", 0, -40, 30, -20, 25, -8, 0).setDuration(350).start();
+              android.animation.ObjectAnimator.ofFloat(v, "alpha", 1, 0.2f, 1, 0.4f, 1).setDuration(350).start();
+            }
+
+            void pensando(boolean sim) {
+              if (barra == null) return;
+              if (enchendo != null) enchendo.cancel();
+              barra.setVisibility(sim ? android.view.View.VISIBLE : android.view.View.GONE);
+              if (!(this instanceof Mini)) globo.setVisibility(sim ? android.view.View.GONE : android.view.View.VISIBLE);
+              if (sim) {
+                barra.setProgress(0);
+                enchendo = android.animation.ObjectAnimator.ofInt(barra, "progress", 0, 950).setDuration(9000);
+                enchendo.setInterpolator(new android.view.animation.DecelerateInterpolator());
+                enchendo.start();
+                glitch(barra);
+              } else if (!(this instanceof Mini)) glitch(globo);
+              glitch(tela);
+            }
+
+            class GradientDrawableCaixa extends android.graphics.drawable.GradientDrawable {
+              GradientDrawableCaixa() {
+                setColor(0xF2061420);
+                setCornerRadius(48);
+                setStroke(3, cor);
+              }
+            }
             void trocarVoz() {
               ArrayList<android.speech.tts.Voice> vs = vozes();
               if (vs.isEmpty()) { dizer("Não achei outras vozes."); return; }
@@ -480,9 +656,12 @@ jobs:
             void dizer(String mostrar, String falar) {
               voz.setOnUtteranceProgressListener(new android.speech.tts.UtteranceProgressListener() {
                 public void onStart(String id) { runOnUiThread(() -> tela.setText(mostrar)); }
-                public void onDone(String id) {}
+                public void onDone(String id) { runOnUiThread(() -> { if (porVoz && hasWindowFocus()) ouvir(); }); }
                 public void onError(String id) { runOnUiThread(() -> tela.setText(mostrar)); }
               });
+              boolean alegre = falar.contains("haha") || falar.contains("!");
+              voz.setPitch(alegre ? 0.98f : 0.85f);
+              voz.setSpeechRate(alegre ? 1.08f : 1.0f);
               if (voz.speak(falar.length() > 3900 ? falar.substring(0, 3900) : falar, TextToSpeech.QUEUE_FLUSH, null, "j") != TextToSpeech.SUCCESS)
                 tela.setText(mostrar);
             }
@@ -492,10 +671,13 @@ jobs:
             }
 
             ResolveInfo achar(String nome) {
+              nome = nome.replaceAll("[^a-z0-9]", "");
+              String[][] apelidos = {{"tkk", "tiktok"}, {"tictoc", "tiktok"}, {"tiktoc", "tiktok"}, {"zap", "whatsapp"}, {"zapzap", "whatsapp"}, {"insta", "instagram"}, {"face", "facebook"}, {"yt", "youtube"}};
+              for (String[] a : apelidos) if (nome.equals(a[0])) nome = a[1];
               Intent i = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
               ResolveInfo parcial = null;
               for (ResolveInfo r : getPackageManager().queryIntentActivities(i, 0)) {
-                String n = limpar(r.loadLabel(getPackageManager()).toString());
+                String n = limpar(r.loadLabel(getPackageManager()).toString()).replaceAll("[^a-z0-9]", "");
                 if (n.equals(nome)) return r;
                 if (!nome.isEmpty() && n.contains(nome)) parcial = r;
               }
@@ -504,8 +686,28 @@ jobs:
 
             void executar(String fala) {
               String c = limpar(fala).replaceFirst("^jarvis,? *", "");
-              java.util.regex.Matcher z = java.util.regex.Pattern.compile("(?iu)^\\s*(?:jarvis,?\\s*)?(?:mande|manda|mandar|envie|envia|enviar)\\s+(?:uma\\s+)?(?:mensagem\\s+)?(?:para|pra|pro)\\s+(?:o\\s+|a\\s+)?(?:meu\\s+|minha\\s+)?(?:contato\\s+)?(.+?)(?:\\s+(?:no|pelo)\\s+(?:whatsapp|whats|zap))?(?:\\s*:\\s*|,?\\s+(?:dizendo|falando|escrito)\\s+)(.+)$").matcher(fala);
-              if (z.find()) { mensagem(z.group(1).replace("\"", "").trim(), z.group(2).replace("\"", "").trim()); return; }
+              if (c.matches("((por favor|agora|entao|ei|ola|oi|voce pode|pode|consegue|quero que voce|eu quero que voce),? +)*(mande|manda|mandar|envie|envia|enviar)\\b.*") && c.matches(".*\\b(mensagem|whatsapp|zap|dizendo|falando)\\b.*") && !c.matches(".*\\blink\\b.*")) {
+                String[] partes = fala.split("(?iu)(\\s*:\\s*|,?\\s+(dizendo|falando|escrito|com o texto)(\\s+que)?\\s+)", 2);
+                String inicio = partes[0].replaceAll("(?iu)\\s+(no|pelo|do)\\s+(whatsapp|whats|zap)\\b", "");
+                java.util.regex.Matcher z = java.util.regex.Pattern.compile("(?iu)\\b(?:para|pra|pro)\\s+(.+)$").matcher(inicio);
+                if (partes.length == 2 && z.find()) mensagem(z.group(1).replace("\"", "").trim(), partes[1].replace("\"", "").trim());
+                else dizer("Para mandar, diga: mande para o nome do contato, dizendo, e a mensagem.");
+                return;
+              }
+              if (c.matches("(obrigad[oa]|pode parar|parar de ouvir|tchau|encerrar).*")) {
+                porVoz = false;
+                dizer("Às ordens, senhor.");
+                return;
+              }
+              int tecla = c.matches("(pausar?|pause) ?(a )?(musica|video)?") ? 127 : c.matches("(continuar?|tocar?) (a )?(musica|video)") ? 126 : c.matches("(proxima|pular)( a)?( musica| video)?") ? 87 : 0;
+              if (tecla != 0) {
+                porVoz = false;
+                android.media.AudioManager som = (android.media.AudioManager) getSystemService(AUDIO_SERVICE);
+                som.dispatchMediaKeyEvent(new android.view.KeyEvent(0, tecla));
+                som.dispatchMediaKeyEvent(new android.view.KeyEvent(1, tecla));
+                tela.setText("Feito.");
+                return;
+              }
               if (anexo != null) { perguntar(fala); return; }
               if (c.startsWith("lembre que ") || c.startsWith("lembra que ")) {
                 getSharedPreferences("MainActivity", 0).edit().putString("mem", getSharedPreferences("MainActivity", 0).getString("mem", "") + fala.substring(fala.toLowerCase().indexOf("que ") + 4) + "\n").apply();
@@ -535,12 +737,12 @@ jobs:
                 startActivity(new Intent(android.provider.MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA));
                 return;
               }
-              if (c.contains("brilho")) {
+              if (c.matches("(aumentar|aumenta|diminuir|diminui|abaixar|ajustar|mudar) .*brilho.*")) {
                 dizer("Abrindo os ajustes de tela.");
                 startActivity(new Intent(android.provider.Settings.ACTION_DISPLAY_SETTINGS));
                 return;
               }
-              if (c.contains("lanterna")) {
+              if (c.matches("((ligar|liga|ligue|desligar|desliga|desligue|acender|acende|apagar|apaga) .*)?lanterna")) {
                 boolean ligar = !c.matches(".*(deslig|apag).*");
                 try {
                   android.hardware.camera2.CameraManager cm = (android.hardware.camera2.CameraManager) getSystemService(CAMERA_SERVICE);
@@ -552,11 +754,11 @@ jobs:
                     }
                   dizer("Não achei a lanterna.");
                 } catch (Exception e) { dizer("Não consegui usar a lanterna."); }
-              } else if (c.contains("volume")) {
+              } else if (c.matches("(aumentar|aumenta|aumente|abaixar|abaixa|abaixe|diminuir|diminui|baixar|baixa|subir|sobe) .*volume.*")) {
                 android.media.AudioManager am = (android.media.AudioManager) getSystemService(AUDIO_SERVICE);
                 am.adjustStreamVolume(3, c.matches(".*(abaix|diminu|baix).*") ? -1 : 1, 1);
                 dizer("Volume ajustado.");
-              } else if (c.matches(".*(wi-?fi|bluetooth).*")) {
+              } else if (c.matches("(abrir|abre|abra|ligar|liga|desligar|desliga|ativar|desativar) .*(wi-?fi|bluetooth).*")) {
                 dizer("Abrindo os ajustes.");
                 startActivity(new Intent(c.contains("bluetooth") ? android.provider.Settings.ACTION_BLUETOOTH_SETTINGS : android.provider.Settings.ACTION_WIFI_SETTINGS));
               } else if (c.matches("(abrir|abre|abra|desinstalar|desinstala|desinstale) .+")) {
@@ -595,7 +797,7 @@ jobs:
                 return;
               }
               tela.setText("Pensando...");
-              globo.velocidade = 6;
+              pensando(true);
               final String enviado = anexo, mime = tipo;
               anexo = null;
               final JSONArray todas = chats();
@@ -606,7 +808,7 @@ jobs:
                 boolean ok = false;
                 try {
                   JSONArray msgs = new JSONArray();
-                  for (int n = Math.max(0, conversa.length() - 12); n < conversa.length(); n++) {
+                  for (int n = Math.max(0, conversa.length() - 8); n < conversa.length(); n++) {
                     JSONObject o = conversa.getJSONObject(n);
                     msgs.put(msg(o.getString("r"), o.getString("t")));
                   }
@@ -615,12 +817,15 @@ jobs:
                     atual.getJSONArray("parts").put(new JSONObject().put("inline_data", new JSONObject().put("mime_type", mime).put("data", enviado)));
                   msgs.put(atual);
                   JSONObject corpo = new JSONObject().put("contents", msgs).put("system_instruction", new JSONObject().put("parts", new JSONArray().put(new JSONObject().put("text",
-                    "Você é o Jarvis, assistente gentil. Responda em português, direto à pergunta, sem cumprimentar de novo, com detalhes suficientes e sem formatação. Agora é " + new Date() + ". O que o usuário pediu para lembrar: " + mem))));
+                    "Você é o Jarvis, assistente gentil. Responda em português, direto à pergunta, sem cumprimentar de novo, adaptando o tom ao contexto: para ensinar, passo a passo com exemplo; em conversa, descontraído e rindo com haha quando for engraçado; em assunto triste ou sério, acolhedor e sem piadas; com detalhes suficientes e sem formatação. Agora é " + new Date() + ". Só fale de como mandar WhatsApp se o usuário perguntar disso (a frase é: mande mensagem para NOME dizendo TEXTO). Se pedirem um link, escreva o endereço completo começando com https, apenas de sites que você conhece com certeza. O que o usuário pediu para lembrar: " + mem))));
                   JSONObject c;
+                  if (fala.toLowerCase().matches("(?s).*(hoje|not[ií]cia|pre[cç]o|lan[cç]a|resultado|quem ganhou|pesquis|fonte|atual|link|site).*"))
+                    corpo.put("tools", new JSONArray().put(new JSONObject().put("google_search", new JSONObject())));
                   try {
-                    c = chamar(k, corpo.put("tools", new JSONArray().put(new JSONObject().put("google_search", new JSONObject()))));
-                  } catch (IOException semBusca) {
+                    c = chamar(k, corpo);
+                  } catch (IOException primeira) {
                     corpo.remove("tools");
+                    Thread.sleep(800);
                     c = chamar(k, corpo);
                   }
                   JSONArray partes = c.getJSONObject("content").getJSONArray("parts");
@@ -643,7 +848,7 @@ jobs:
                 final String r = resposta, f = fontes;
                 runOnUiThread(() -> {
                   if (deu) salvar(todas);
-                  globo.velocidade = 0.4f;
+                  pensando(false);
                   android.text.util.Linkify.addLinks(tela, 0);
                   tela.setAutoLinkMask(android.text.util.Linkify.WEB_URLS);
                   dizer(f.isEmpty() ? r : r + "\n\nFontes:" + f, r);
@@ -672,7 +877,7 @@ jobs:
               sensores.registerListener(this, sensores.getDefaultSensor(Sensor.TYPE_ACCELEROMETER), SensorManager.SENSOR_DELAY_UI);
             }
             @Override protected void onPause() { super.onPause(); sensores.unregisterListener(this); }
-            @Override protected void onDestroy() { voz.shutdown(); super.onDestroy(); }
+            @Override protected void onDestroy() { voz.shutdown(); if (ouvido != null) ouvido.destroy(); super.onDestroy(); }
             @Override public void onAccuracyChanged(Sensor s, int a) {}
             @Override public void onSensorChanged(SensorEvent e) {
               double f = Math.sqrt(e.values[0]*e.values[0] + e.values[1]*e.values[1] + e.values[2]*e.values[2]);
@@ -714,16 +919,18 @@ jobs:
                 .setContentText("Toque para falar").setContentIntent(PendingIntent.getActivity(this, 0, abrir, PendingIntent.FLAG_IMMUTABLE)).build());
               janelas = getSystemService(WindowManager.class);
               bola = new TextView(this);
-              bola.setText("J");
+              bola.setText("◈");
+              MainActivity.cor = getSharedPreferences("MainActivity", 0).getInt("cor", 0xFF5FE6FF);
+              bola.setAlpha(0.6f);
               bola.setTextSize(18);
-              bola.setTextColor(0xFF5FE6FF);
+              bola.setTextColor(MainActivity.cor);
               bola.setGravity(Gravity.CENTER);
               GradientDrawable fundo = new GradientDrawable();
               fundo.setShape(GradientDrawable.OVAL);
               fundo.setColor(0xCC07202F);
-              fundo.setStroke(3, 0xFF5FE6FF);
+              fundo.setStroke(3, MainActivity.cor, 14, 8);
               bola.setBackground(fundo);
-              final WindowManager.LayoutParams p = new WindowManager.LayoutParams(110, 110,
+              final WindowManager.LayoutParams p = new WindowManager.LayoutParams(90, 90,
                 WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, -3);
               p.gravity = Gravity.TOP | Gravity.LEFT;
               p.y = 500;
